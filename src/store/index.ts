@@ -1,6 +1,10 @@
 import { configureStore, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { UserRole } from "../types/navigation";
 import authReducer from "./authSlice";
+import buildingReducer from "./buildingSlice";
+import landlordReducer from "./landlordSlice";
+import tenantReducer from "./tenantSlice";
+import unitReducer from "./unitSlice";
 
 // Define the shape of your role state
 interface RoleState {
@@ -29,6 +33,10 @@ export const store = configureStore({
   reducer: {
     auth: authReducer,
     role: roleSlice.reducer,
+    landlord: landlordReducer,
+    building: buildingReducer,
+    unit: unitReducer,
+    tenant: tenantReducer,
   },
 });
 

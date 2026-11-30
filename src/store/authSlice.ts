@@ -145,4 +145,5 @@ const authSlice = createSlice({
 
 export const { setRegistrationStatus, setBackupRestoreStatus } =
   authSlice.actions;
+
 export default authSlice.reducer;
