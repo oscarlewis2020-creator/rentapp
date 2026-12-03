@@ -1,4 +1,6 @@
-import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import { supabase } from "../db/supabase";
+import { logOutUser } from "./authSlice";
 
 export interface LandlordProfile {
   id: string;
@@ -6,6 +8,7 @@ export interface LandlordProfile {
   email: string;
   phoneNumber?: string;
   smsCredits?: number;
+  role: string;
 }
 
 interface LandlordState {
@@ -21,14 +24,21 @@ const initialState: LandlordState = {
 };
 
 export const fetchLandlordProfile = createAsyncThunk(
-  "landlord/fetchProfile",
-  async (userId: string) => {
-    // Replace with your API / Supabase query
+  "landlord/fetchLandlordProfile",
+  async (landlordId: string) => {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", landlordId)
+      .single();
+
+    if (error) throw new Error(error.message);
     return {
-      id: userId,
-      fullName: "Landlord Account",
-      email: "",
-      smsCredits: 0,
+      id: data.id,
+      email: data.email,
+      fullName: data.full_name ?? null,
+      phoneNumber: data.phone_number ?? null,
+      role: data.role,
     } as LandlordProfile;
   },
 );
@@ -36,24 +46,7 @@ export const fetchLandlordProfile = createAsyncThunk(
 const landlordSlice = createSlice({
   name: "landlord",
   initialState,
-  reducers: {
-    setLandlordProfile: (
-      state,
-      action: PayloadAction<LandlordProfile | null>,
-    ) => {
-      state.profile = action.payload;
-    },
-    setSmsCredits: (state, action: PayloadAction<number>) => {
-      if (state.profile) {
-        state.profile.smsCredits = action.payload;
-      }
-    },
-    clearLandlordState: (state) => {
-      state.profile = null;
-      state.error = null;
-      state.isLoading = false;
-    },
-  },
+  reducers: {},
   extraReducers: (builder) => {
     builder
       .addCase(fetchLandlordProfile.pending, (state) => {
@@ -66,11 +59,10 @@ const landlordSlice = createSlice({
       })
       .addCase(fetchLandlordProfile.rejected, (state, action) => {
         state.isLoading = false;
-        state.error = action.error.message ?? "Failed to load landlord profile";
-      });
+        state.error = action.error.message ?? "Failed to fetch profile";
+      })
+      .addCase(logOutUser.fulfilled, () => initialState);
   },
 });
 
-export const { setLandlordProfile, setSmsCredits, clearLandlordState } =
-  landlordSlice.actions;
 export default landlordSlice.reducer;

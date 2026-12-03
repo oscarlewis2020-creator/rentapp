@@ -2,6 +2,10 @@ import type { BuildingFormValues } from "@/components/roles/landlord/LandlordBui
 import type { BuildingItem } from "@/components/ui/landlord/units/BuildingPickerModal";
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 
+import { supabase } from "@/db/supabase";
+import { uploadMultipleMediaUris } from "../utils/media/uploadMedia";
+import { logOutUser } from "./authSlice";
+
 export type BuildingRecord = BuildingItem & BuildingFormValues;
 
 interface BuildingState {
@@ -20,40 +24,116 @@ const initialState: BuildingState = {
   error: null,
 };
 
+function mapRowToBuildingRecord(row: any): BuildingRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    buildingName: row.name,
+    buildingType: row.building_type ?? "residential",
+    email: row.email ?? "",
+    phoneNumber: row.phone_number ?? "",
+    address: row.address ?? "",
+    localArea: row.local_area ?? "",
+    referralCode: row.referral_code ?? "",
+    currency: row.currency ?? "KES, Kenya",
+    selectedAmenities: row.selected_amenities ?? [],
+    mandatoryPhotoId: Boolean(row.mandatory_photo_id),
+    imageUris: row.image_urls ?? [],
+  };
+}
+
 export const fetchBuildings = createAsyncThunk(
   "building/fetchBuildings",
-  async (records: BuildingRecord[]) => {
-    return records;
+  async (landlordId: string) => {
+    const { data, error } = await supabase
+      .from("buildings")
+      .select("*")
+      .eq("landlord_id", landlordId)
+      .order("created_at", { ascending: true });
+
+    if (error) throw new Error(error.message);
+    return (data ?? []).map(mapRowToBuildingRecord);
   },
 );
 
 export const createBuildingRecord = createAsyncThunk(
   "building/createBuildingRecord",
-  async (values: BuildingFormValues) => {
-    const newRecord: BuildingRecord = {
-      id: `b_${Date.now()}`,
-      name: values.buildingName,
-      ...values,
-    };
-    return newRecord;
+  async ({
+    landlordId,
+    values,
+  }: {
+    landlordId: string;
+    values: BuildingFormValues;
+  }) => {
+    const uploadedImageUrls = await uploadMultipleMediaUris(
+      values.imageUris,
+      "building-images",
+      landlordId,
+    );
+
+    const { data, error } = await supabase
+      .from("buildings")
+      .insert({
+        landlord_id: landlordId,
+        name: values.buildingName,
+        building_type: values.buildingType,
+        email: values.email,
+        phone_number: values.phoneNumber,
+        address: values.address,
+        local_area: values.localArea,
+        referral_code: values.referralCode,
+        currency: values.currency,
+        selected_amenities: values.selectedAmenities,
+        mandatory_photo_id: values.mandatoryPhotoId,
+        image_urls: uploadedImageUrls,
+      })
+      .select()
+      .single();
+
+    if (error) throw new Error(error.message);
+    return mapRowToBuildingRecord(data);
   },
 );
 
 export const updateBuildingRecord = createAsyncThunk(
   "building/updateBuildingRecord",
   async ({
+    landlordId,
     buildingId,
     values,
   }: {
+    landlordId: string;
     buildingId: string;
     values: BuildingFormValues;
   }) => {
-    const updated: BuildingRecord = {
-      id: buildingId,
-      name: values.buildingName,
-      ...values,
-    };
-    return updated;
+    const uploadedImageUrls = await uploadMultipleMediaUris(
+      values.imageUris,
+      "building-images",
+      `${landlordId}/${buildingId}`,
+    );
+
+    const { data, error } = await supabase
+      .from("buildings")
+      .update({
+        name: values.buildingName,
+        building_type: values.buildingType,
+        email: values.email,
+        phone_number: values.phoneNumber,
+        address: values.address,
+        local_area: values.localArea,
+        referral_code: values.referralCode,
+        currency: values.currency,
+        selected_amenities: values.selectedAmenities,
+        mandatory_photo_id: values.mandatoryPhotoId,
+        image_urls: uploadedImageUrls,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", buildingId)
+      .select()
+      .single();
+
+    if (error) throw new Error(error.message);
+    return mapRowToBuildingRecord(data);
   },
 );
 

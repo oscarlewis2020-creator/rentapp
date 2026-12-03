@@ -2,6 +2,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Platform,
@@ -18,7 +19,16 @@ interface ApplyForLeaseScreenProps {
   selectedBuilding?: string;
   selectedUnit?: string;
   onBack: () => void;
-  onSubmitLease?: (data: any) => void;
+  onSubmitLease?: (data: {
+    building: string;
+    unit: string;
+    applicantName: string;
+    phoneNumber: string;
+    email: string;
+    leaseStartDate: string;
+    leaseEndDate: string;
+    photoIdUri: string | null;
+  }) => Promise<void> | void;
 }
 
 export function LandlordApplyForLeaseScreen({
@@ -33,10 +43,11 @@ export function LandlordApplyForLeaseScreen({
   const [startDate, setStartDate] = useState("Nov-11-2026");
   const [endDate, setEndDate] = useState("Nov-10-2027");
   const [idImage, setIdImage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handlePickImage = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ["images"],
       quality: 0.8,
     });
     if (!result.canceled && result.assets[0]) {
@@ -56,24 +67,39 @@ export function LandlordApplyForLeaseScreen({
     }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (!tenantName.trim()) {
+      Alert.alert("Missing Information", "Please enter the tenant's name.");
+      return;
+    }
     const payload = {
       building: selectedBuilding,
       unit: selectedUnit,
-      tenantName,
-      phoneNumber: `+254 ${phoneNumber}`,
-      email,
-      startDate,
-      endDate,
-      idImage,
+      applicantName: tenantName.trim(),
+      phoneNumber: `+254 ${phoneNumber.trim()}`,
+      email: email.trim(),
+      leaseStartDate: startDate,
+      leaseEndDate: endDate,
+      photoIdUri: idImage,
     };
-    if (onSubmitLease) {
-      onSubmitLease(payload);
-    } else {
+    if (!onSubmitLease) {
       Alert.alert(
         "Lease Application Submitted",
         JSON.stringify(payload, null, 2),
       );
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+      await onSubmitLease(payload);
+    } catch (error: any) {
+      Alert.alert(
+        "Submission Failed",
+        error?.message || "Could not submit lease application.",
+      );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -142,6 +168,7 @@ export function LandlordApplyForLeaseScreen({
             placeholder="Tenant Email"
             placeholderTextColor="#64748B"
             keyboardType="email-address"
+            autoCapitalize="none"
             value={email}
             onChangeText={setEmail}
           />
@@ -222,8 +249,15 @@ export function LandlordApplyForLeaseScreen({
         </View>
 
         {/* Submit Button */}
-        <TouchableOpacity style={styles.submitBtn} onPress={handleSubmit}>
-          <Text style={styles.submitBtnText}>Submit</Text>
+        <TouchableOpacity
+          style={[styles.submitBtn, isSubmitting && { opacity: 0.7 }]}
+          onPress={handleSubmit}
+        >
+          {isSubmitting ? (
+            <ActivityIndicator color="#0F172A" />
+          ) : (
+            <Text style={styles.submitBtnText}>Submit</Text>
+          )}
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>

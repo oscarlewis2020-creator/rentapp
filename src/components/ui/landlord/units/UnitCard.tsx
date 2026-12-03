@@ -8,6 +8,10 @@ export interface UnitItem {
   rent: string;
   type: string;
   bedrooms: number;
+  bathrooms?: number;
+  availableDate?: any | undefined;
+  amenities?: string[];
+  images?: string[];
   status: "vacant" | "occupied";
   isHidden?: boolean;
 }

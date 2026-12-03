@@ -15,6 +15,25 @@ import { setRole } from "../../store";
 import { logInUser } from "../../store/authSlice";
 import { UserRole } from "../../types/navigation";
 
+import { supabase } from "@/db/supabase";
+
+const syncUserProfile = async (
+  user: { id: string; email: string },
+  role: UserRole,
+) => {
+  const { error } = await supabase.from("profiles").upsert(
+    {
+      id: user.id,
+      email: user.email,
+      role,
+    },
+    { onConflict: "id" },
+  );
+  if (error) {
+    console.warn("Profile sync warning:", error.message);
+  }
+};
+
 export default function SignInScreen() {
   const router = useRouter();
   const dispatch = useAppDispatch();
@@ -31,12 +50,13 @@ export default function SignInScreen() {
 
     setIsLoading(true);
     try {
+      const normalizedEmail = email.toLowerCase().trim();
       // Mocked successful login payload API return structure
       const mockPayload = {
         token: "mock_jwt_session_token_xyz123",
-        user: { id: "u1", email: email.toLowerCase().trim() },
+        user: { id: "u1", email: normalizedEmail, role: "tenant" },
       };
-
+      await syncUserProfile(mockPayload.user, "tenant");
       // 1. Persist auth session credentials to disk and update slice state
       await dispatch(logInUser(mockPayload));
 
@@ -58,6 +78,7 @@ export default function SignInScreen() {
         user: { id: `dev_${role}`, email: `${role}@renthub.com` },
       };
 
+      await syncUserProfile(mockPayload.user, role);
       await dispatch(logInUser(mockPayload));
       dispatch(setRole(role));
     } catch (error) {

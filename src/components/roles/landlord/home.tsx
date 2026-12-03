@@ -40,10 +40,7 @@ import { LandlordBuildingSettings } from "./LandlordBuildingSettings";
 import { LandlordBuildingTenants } from "./LandlordBuildingTenants";
 import { LandlordBulkSms } from "./LandlordBulkSms";
 import { LandlordInventory } from "./LandlordInventory";
-import {
-  LandlordLeaseApplicationDetailsScreen,
-  LeaseRequestApplicantData,
-} from "./LandlordLeaseApplicationDetailsScreen";
+import { LandlordLeaseApplicationDetailsScreen } from "./LandlordLeaseApplicationDetailsScreen";
 import { LandlordPermissions } from "./LandlordPermissions";
 import { LandlordPurchaseTokensScreen } from "./LandlordPurchaseTokens";
 import { LandlordSearchTenantScreen } from "./LandlordSearchTenantScreen";
@@ -53,6 +50,30 @@ import { LandlordUnitDetailsScreen } from "./LandlordUnitDetailsScreen";
 import { LandlordUnitPerformanceScreen } from "./LandlordUnitPerfomanceScreen";
 import { LandlordWalletDetails } from "./LandlordWalletDetails";
 import { LandlordWallets } from "./LandlordWallets";
+
+// slices and thunks imports
+import { useAppDispatch, useAppSelector } from "@/hooks";
+import {
+  createBuildingRecord,
+  fetchBuildings,
+  selectBuilding,
+  updateBuildingRecord,
+} from "@/store/buildingSlice";
+import { fetchLandlordProfile } from "@/store/landlordSlice";
+import {
+  createLeaseRecord,
+  fetchLeasesByBuilding,
+  setSelectedApplication,
+  updateLeaseStatusRecord,
+} from "@/store/tenantSlice";
+import {
+  createUnitRecord,
+  deleteUnitRecord,
+  fetchUnitsByBuilding,
+  selectUnit,
+  updateUnitImagesRecord,
+  updateUnitRecord,
+} from "@/store/unitSlice";
 
 // const MOCK_BUILDINGS: BuildingItem[] = [
 //   { id: "b1", name: "Test 1" },
@@ -131,18 +152,55 @@ export function LandlordHome() {
     updateApplicantName,
   } = useGlobalNavigation();
 
-  const [buildings, setBuildings] = useState<MockBuilding[]>(MOCK_BUILDINGS);
-
-  const [selectedBuilding, setSelectedBuilding] = useState<MockBuilding>(
-    MOCK_BUILDINGS[0],
+  const dispatch = useAppDispatch();
+  const landlordId = useAppSelector(
+    (state) => state.auth.user?.id ?? "dev_landlord",
+  );
+  const buildings = useAppSelector((state) => state.building.items);
+  const selectedBuildingId = useAppSelector(
+    (state) => state.building.selectedBuildingId,
+  );
+  const unitsByBuildingId = useAppSelector((state) => state.unit.byBuildingId);
+  const selectedUnitId = useAppSelector((state) => state.unit.selectedUnitId);
+  const selectedLeaseApplication = useAppSelector(
+    (state) => state.tenant.selectedApplication,
   );
 
-  const [units, setUnits] = useState<UnitItem[]>(MOCK_UNITS);
+  const selectedBuilding =
+    buildings.find((b) => b.id === selectedBuildingId) ?? buildings[0] ?? null;
+
+  const units = selectedBuilding
+    ? (unitsByBuildingId[selectedBuilding.id] ?? [])
+    : [];
+
+  const leases = useAppSelector((state) => state.tenant.leases);
+
+  // 1. Load landlord profile & buildings on mount / user switch
+  useEffect(() => {
+    if (!landlordId) return;
+    dispatch(fetchLandlordProfile(landlordId));
+    dispatch(fetchBuildings(landlordId));
+  }, [dispatch, landlordId]);
+
+  // 2. Load units & leases whenever selectedBuilding changes
+  useEffect(() => {
+    if (!selectedBuilding?.id) return;
+    dispatch(fetchUnitsByBuilding(selectedBuilding.id));
+    dispatch(fetchLeasesByBuilding(selectedBuilding.id));
+  }, [dispatch, selectedBuilding?.id]);
+
+  // const [buildings, setBuildings] = useState<MockBuilding[]>(MOCK_BUILDINGS);
+
+  // const [selectedBuilding, setSelectedBuilding] = useState<MockBuilding>(
+  //   MOCK_BUILDINGS[0],
+  // );
+
+  // const [units, setUnits] = useState<UnitItem[]>(MOCK_UNITS);
   const [unitToDelete, setUnitToDelete] = useState<UnitItem | null>(null);
 
-  const [selectedUnitId, setSelectedUnitId] = useState<string>(
-    MOCK_UNITS[0].id,
-  );
+  // const [selectedUnitId, setSelectedUnitId] = useState<string>(
+  //   MOCK_UNITS[0].id,
+  // );
 
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [activeTab, setActiveTab] = useState("units");
@@ -161,61 +219,72 @@ export function LandlordHome() {
   const [leaseSelectedUnit, setLeaseSelectedUnit] = useState("Room1");
 
   const [leaseModalBuildingId, setLeaseModalBuildingId] = useState(
-    selectedBuilding.id,
+    selectedBuilding?.id ?? "",
   );
   const [leaseModalUnitId, setLeaseModalUnitId] = useState("1"); // Default unit ID
 
   const [editingUnit, setEditingUnit] = useState<any | null>(null);
 
-  const [selectedLeaseApplication, setSelectedLeaseApplication] =
-    useState<LeaseRequestApplicantData | null>(null);
+  // const [selectedLeaseApplication, setSelectedLeaseApplication] =
+  //   useState<LeaseRequestApplicantData | null>(null);
 
   const handleOpenLeaseDetails = (lease: LeaseActionSummary) => {
-    setSelectedLeaseApplication({
-      id: lease.id,
-      entityType: "lease",
-      applicantName: lease.tenantName,
-      email: "owinojumahjerome@gmail.com",
-      phone: "+254742 301435",
-      secondaryPhone: "+254742 301435",
-      buildingName: lease.buildingName,
-      unitName: lease.unitName,
-      monthlyRent: "KES 15,000.00",
-      leaseStatus: lease.status,
-      role: "Resident Lease Holder",
-      movedInDate: lease.startDate,
-      leaseStartDate: lease.startDate,
-      leaseEndDate: lease.endDate,
-      dueDate: "May-01-2025",
-    });
+    const fullRecord = leases.find((item) => item.id === lease.id);
+
+    dispatch(
+      setSelectedApplication(
+        fullRecord ?? {
+          id: lease.id,
+          entityType: "lease",
+          applicantName: lease.tenantName,
+          email: "owinojumahjerome@gmail.com",
+          phone: "+254742 301435",
+          secondaryPhone: "+254742 301435",
+          buildingName: lease.buildingName,
+          unitName: lease.unitName,
+          monthlyRent: "KES 15,000.00",
+          leaseStatus: lease.status,
+          role: "Resident Lease Holder",
+          movedInDate: lease.startDate,
+          leaseStartDate: lease.startDate,
+          leaseEndDate: lease.endDate,
+          dueDate: "May-01-2025",
+        },
+      ),
+    );
     updateApplicantName(lease.tenantName);
     navigateToSubDashboard("lease_application_details");
   };
 
   const handleOpenTenancyDetails = (tenancy: TenancyActionSummary) => {
-    setSelectedLeaseApplication({
-      id: tenancy.id,
-      entityType: "tenancy",
-      applicantName: tenancy.tenantName,
-      email: "kamau@example.com",
-      phone: "+254700 000000",
-      secondaryPhone: "+254700 000000",
-      buildingName: tenancy.buildingName,
-      unitName: tenancy.unitName,
-      monthlyRent: "KES 15,000.00",
-      leaseStatus: "Terminated",
-      role: tenancy.role,
-      movedInDate: tenancy.startDate,
-      leaseStartDate: tenancy.startDate,
-      leaseEndDate: tenancy.endDate,
-      dueDate: "May-01-2025",
-    });
+    const fullRecord = leases.find((item) => item.id === tenancy.id);
+    dispatch(
+      setSelectedApplication(
+        fullRecord ?? {
+          id: tenancy.id,
+          entityType: "tenancy",
+          applicantName: tenancy.tenantName,
+          email: "kamau@example.com",
+          phone: "+254700 000000",
+          secondaryPhone: "+254700 000000",
+          buildingName: tenancy.buildingName,
+          unitName: tenancy.unitName,
+          monthlyRent: "KES 15,000.00",
+          leaseStatus: "Terminated",
+          role: tenancy.role,
+          movedInDate: tenancy.startDate,
+          leaseStartDate: tenancy.startDate,
+          leaseEndDate: tenancy.endDate,
+          dueDate: "May-01-2025",
+        },
+      ),
+    );
     updateApplicantName(tenancy.tenantName);
     navigateToSubDashboard("lease_application_details");
   };
 
   const closeLeaseApplicationDetails = () => {
-    setSelectedLeaseApplication(null);
+    dispatch(setSelectedApplication(null));
     updateApplicantName("");
     if (currentSubDashboard === "lease_application_details") {
       navigateBack();
@@ -223,11 +292,7 @@ export function LandlordHome() {
   };
 
   const handleSelectBuilding = (building: BuildingItem) => {
-    const fullBuilding = buildings.find((item) => item.id === building.id);
-
-    if (fullBuilding) {
-      setSelectedBuilding(fullBuilding);
-    }
+    dispatch(selectBuilding(building.id));
 
     setIsModalVisible(false);
   };
@@ -236,26 +301,19 @@ export function LandlordHome() {
     buildingId: string,
     values: BuildingFormValues,
   ) => {
-    const updatedBuilding: MockBuilding = {
-      id: buildingId,
-      name: values.buildingName,
-      ...values,
-    };
-
-    setBuildings((currentBuildings) =>
-      currentBuildings.map((building) =>
-        building.id === buildingId ? updatedBuilding : building,
-      ),
-    );
-
-    setSelectedBuilding(updatedBuilding);
-
-    console.log("Mock building updated:", updatedBuilding);
+    await dispatch(
+      updateBuildingRecord({ landlordId, buildingId, values }),
+    ).unwrap();
   };
 
-  const handleDeleteConfirmed = () => {
-    if (unitToDelete) {
-      setUnits((prev) => prev.filter((u) => u.id !== unitToDelete.id));
+  const handleDeleteConfirmed = async () => {
+    if (unitToDelete && selectedBuilding) {
+      await dispatch(
+        deleteUnitRecord({
+          buildingId: selectedBuilding?.id ?? "",
+          unitId: unitToDelete.id,
+        }),
+      ).unwrap();
       if (
         selectedUnitId === unitToDelete.id &&
         currentSubDashboard === "unit_details"
@@ -326,14 +384,14 @@ export function LandlordHome() {
       currentSubDashboard !== "lease_application_details" &&
       selectedLeaseApplication
     ) {
-      setSelectedLeaseApplication(null);
+      dispatch(setSelectedApplication(null));
       updateApplicantName("");
     }
   }, [currentSubDashboard, selectedLeaseApplication, updateApplicantName]);
 
   // 💡 2. Keep the unified text headers synchronized globally whenever properties change
   useEffect(() => {
-    updateBuildingName(selectedBuilding.name);
+    if (selectedBuilding) updateBuildingName(selectedBuilding.name);
   }, [selectedBuilding, updateBuildingName]);
 
   // Handler for menu selections inside the Extra tab view
@@ -413,7 +471,7 @@ export function LandlordHome() {
   if (currentSubDashboard === "building_tenants") {
     return (
       <LandlordBuildingTenants
-        buildingName={selectedBuilding.name}
+        buildingName={selectedBuilding?.name ?? "No Building"}
         onBackPress={() => navigateToSubDashboard("base")}
       />
     );
@@ -422,7 +480,7 @@ export function LandlordHome() {
   if (currentSubDashboard === "building_settings") {
     return (
       <LandlordBuildingSettings
-        buildingName={selectedBuilding.name}
+        buildingName={selectedBuilding?.name ?? "No Building"}
         onBackPress={() => navigateToSubDashboard("building_tenants")}
       />
     );
@@ -431,7 +489,7 @@ export function LandlordHome() {
   if (currentSubDashboard === "statement_verification") {
     return (
       <LandlordStatementVerification
-        buildingName={selectedBuilding.name}
+        buildingName={selectedBuilding?.name ?? "No Building"}
         onBackPress={() => navigateToSubDashboard("base")} // Routes gracefully back to core navigation dashboard
       />
     );
@@ -440,7 +498,7 @@ export function LandlordHome() {
   if (currentSubDashboard === "bulk_sms") {
     return (
       <LandlordBulkSms
-        buildingName={selectedBuilding.name} // 💡 Passes down the dynamic building title string text
+        buildingName={selectedBuilding?.name ?? "No Building"} // 💡 Passes down the dynamic building title string text
         onBackPress={() => navigateToSubDashboard("base")} // Clears sub-state to reveal the main screen grid layout
         onViewDetailsPress={(item) => {
           // 💡 3. Safely update parent state blocks here!
@@ -494,7 +552,7 @@ export function LandlordHome() {
     return (
       <View style={{ flex: 1 }}>
         <LandlordAnalytics
-          buildingName={selectedBuilding.name}
+          buildingName={selectedBuilding?.name ?? "No Building"}
           onBackPress={navigateBack}
           onViewUnitPerformancePress={() =>
             navigateToSubDashboard("unit_performance")
@@ -505,7 +563,7 @@ export function LandlordHome() {
         {/* 💡 MOUNTED HERE: Accessible when on Analytics screen */}
         <BuildingPickerModal
           visible={isModalVisible}
-          buildings={MOCK_BUILDINGS} // 💡 Fixed: Pass your complete properties array pool
+          buildings={MOCK_BUILDINGS || buildings} // 💡 Fixed: Pass your complete properties array pool
           selectedBuildingId={selectedBuilding.id} // 💡 Fixed: Pass your active property ID string handle
           onClose={() => setIsModalVisible(false)}
           onSelectBuilding={handleSelectBuilding}
@@ -517,7 +575,7 @@ export function LandlordHome() {
   if (currentSubDashboard === "unit_performance") {
     return (
       <LandlordUnitPerformanceScreen
-        buildingName={selectedBuilding.name}
+        buildingName={selectedBuilding?.name ?? "No Building"}
         onBackPress={navigateBack} // Shifting routes back smoothly into parent analytics workspace tree panel
       />
     );
@@ -529,6 +587,7 @@ export function LandlordHome() {
         onBackPress={() => navigateToSubDashboard("base")}
         onCreateBuilding={async (values) => {
           // Connect Supabase INSERT here.
+          await dispatch(createBuildingRecord({ landlordId, values })).unwrap();
           console.log("Create building:", values);
         }}
       />
@@ -541,52 +600,35 @@ export function LandlordHome() {
   ) {
     return (
       <LandlordAddUnitScreen
-        buildingName={selectedBuilding.name}
+        buildingName={selectedBuilding?.name ?? "No Building"}
         initialUnit={editingUnit} // 💡 Passes existing unit data when editing, undefined when adding
         onBack={() => {
           setEditingUnit(null);
           navigateToSubDashboard("base");
         }}
-        onSubmitUnit={(unitData, isEditing) => {
+        onSubmitUnit={async (unitData, isEditing) => {
+          if (!selectedBuilding) return;
           if (isEditing && editingUnit) {
-            setUnits((prev) =>
-              prev.map((u) =>
-                u.id === editingUnit.id
-                  ? {
-                      ...u,
-                      name: unitData.unitLabel ?? u.name,
-                      type: unitData.unitType ?? u.type,
-                      rent: unitData.rentAmount
-                        ? `KES ${Number(unitData.rentAmount).toLocaleString()}`
-                        : u.rent,
-                      bedrooms:
-                        unitData.bedrooms !== undefined
-                          ? Number(unitData.bedrooms)
-                          : u.bedrooms,
-                    }
-                  : u,
-              ),
-            );
+            await dispatch(
+              updateUnitRecord({
+                buildingId: selectedBuilding?.id ?? "",
+                unitId: editingUnit.id,
+                patch: {
+                  name: unitData.unitLabel,
+                  unit_type: unitData.unitType,
+                  rent_amount: Number(unitData.rentAmount) || 0,
+                  bedrooms: Number(unitData.bedrooms) || 0,
+                },
+              }),
+            ).unwrap();
           } else {
-            const newId = String(Date.now());
-            setUnits((prev) => [
-              ...prev,
-              {
-                id: newId,
-                name: unitData.unitLabel || `Room${prev.length + 1}`,
-                rent: unitData.rentAmount
-                  ? `KES ${Number(unitData.rentAmount).toLocaleString()}`
-                  : "KES 5,000",
-                type: unitData.unitType || "Bedsitter",
-                bedrooms: Number(unitData.bedrooms) || 0,
-                bathrooms: 1,
-                availableDate: "Jul-06-2026",
-                amenities: ["Hot Shower"],
-                images: [],
-                isHidden: false,
-                status: "vacant",
-              },
-            ]);
+            await dispatch(
+              createUnitRecord({
+                buildingId: selectedBuilding?.id ?? "",
+                landlordId,
+                unitData,
+              }),
+            ).unwrap();
           }
           setEditingUnit(null);
           navigateToSubDashboard("base");
@@ -598,16 +640,27 @@ export function LandlordHome() {
   if (currentSubDashboard === "apply_lease") {
     const chosenBuilding =
       buildings.find((b) => b.id === leaseModalBuildingId)?.name ||
-      selectedBuilding.name;
+      selectedBuilding?.name;
     const chosenUnit =
-      MOCK_UNITS.find((u) => u.id === leaseModalUnitId)?.name || "Room1";
+      (unitsByBuildingId[leaseModalBuildingId] ?? []).find(
+        (u) => u.id === leaseModalUnitId,
+      )?.name || "Room1";
+    // MOCK_UNITS.find((u) => u.id === leaseModalUnitId)?.name || "Room1";
 
     return (
       <LandlordApplyForLeaseScreen
         selectedBuilding={chosenBuilding}
         selectedUnit={chosenUnit}
         onBack={() => navigateToSubDashboard("base")}
-        onSubmitLease={(leaseData) => {
+        onSubmitLease={async (leaseData) => {
+          await dispatch(
+            createLeaseRecord({
+              landlordId,
+              buildingId: leaseModalBuildingId,
+              unitId: leaseModalUnitId || undefined,
+              leaseData,
+            }),
+          ).unwrap();
           console.log("Lease application submitted successfully:", leaseData);
           navigateToSubDashboard("base");
         }}
@@ -637,12 +690,6 @@ export function LandlordHome() {
           });
           navigateToSubDashboard("edit_unit");
         }}
-        // onDeleteUnit={(target) => setUnitToDelete(target)}
-        onDeleteUnit={(target) => {
-          setUnits((prev) => prev.filter((u) => u.id !== target.id));
-          setUnitToDelete(null);
-          navigateToSubDashboard("base");
-        }}
         onShareUnit={(target) => console.log("Share unit:", target.id)}
         onApplyLease={(target) => {
           setLeaseModalBuildingId(selectedBuilding.id);
@@ -650,24 +697,48 @@ export function LandlordHome() {
           navigateToSubDashboard("apply_lease");
         }}
         onToggleHidden={(unitId) => {
-          setUnits((prev) =>
-            prev.map((u) =>
-              u.id === unitId ? { ...u, isHidden: !u.isHidden } : u,
-            ),
+          if (!selectedBuilding) return;
+          const current = units.find((u) => u.id === unitId);
+          if (!current) return;
+          dispatch(
+            updateUnitRecord({
+              buildingId: selectedBuilding?.id ?? "",
+              unitId,
+              patch: { is_hidden: !current.isHidden },
+            }),
           );
         }}
         onUpdateRent={(unitId, newRentNumeric) => {
-          const formatted = `KES ${Number(newRentNumeric).toLocaleString()}`;
-          setUnits((prev) =>
-            prev.map((u) => (u.id === unitId ? { ...u, rent: formatted } : u)),
+          if (!selectedBuilding) return;
+          dispatch(
+            updateUnitRecord({
+              buildingId: selectedBuilding?.id ?? "",
+              unitId,
+              patch: { rent_amount: Number(newRentNumeric) || 0 },
+            }),
           );
         }}
         onUpdateImages={(unitId, updatedImages) => {
-          setUnits((prev) =>
-            prev.map((u) =>
-              u.id === unitId ? { ...u, images: updatedImages } : u,
-            ),
+          if (!selectedBuilding) return;
+          dispatch(
+            updateUnitImagesRecord({
+              landlordId,
+              buildingId: selectedBuilding?.id ?? "",
+              unitId,
+              images: updatedImages,
+            }),
           );
+        }}
+        onDeleteUnit={(target) => {
+          if (!selectedBuilding) return;
+          dispatch(
+            deleteUnitRecord({
+              buildingId: selectedBuilding?.id ?? "",
+              unitId: target.id,
+            }),
+          );
+          setUnitToDelete(null);
+          navigateToSubDashboard("base");
         }}
       />
     );
@@ -680,9 +751,30 @@ export function LandlordHome() {
     return (
       <LandlordLeaseApplicationDetailsScreen
         application={selectedLeaseApplication}
-        onBack={() => setSelectedLeaseApplication(null)}
-        onApproveSuccess={() => setSelectedLeaseApplication(null)}
-        onRejectSuccess={() => setSelectedLeaseApplication(null)}
+        onBack={() => {
+          dispatch(setSelectedApplication(null));
+          navigateToSubDashboard("base");
+        }}
+        onApproveSuccess={async () => {
+          await dispatch(
+            updateLeaseStatusRecord({
+              leaseId: selectedLeaseApplication.id,
+              status: "Active",
+            }),
+          ).unwrap();
+          dispatch(setSelectedApplication(null));
+          navigateToSubDashboard("base");
+        }}
+        onRejectSuccess={async () => {
+          await dispatch(
+            updateLeaseStatusRecord({
+              leaseId: selectedLeaseApplication.id,
+              status: "Rejected",
+            }),
+          ).unwrap();
+          dispatch(setSelectedApplication(null));
+          navigateToSubDashboard("base");
+        }}
       />
     );
   }
@@ -692,7 +784,7 @@ export function LandlordHome() {
       {/* 1. Dropdown input selector shell trigger */}
       <BuildingSelector
         label="Select a Building"
-        selectedValue={selectedBuilding.name}
+        selectedValue={selectedBuilding?.name ?? "No Building"}
         onPress={() => setIsModalVisible(true)}
       />
 
@@ -744,7 +836,7 @@ export function LandlordHome() {
                     }}
                     onShare={(id) => console.log(`Share unit ${id}`)}
                     onViewDetails={(id) => {
-                      setSelectedUnitId(id);
+                      dispatch(selectUnit(id));
                       navigateToSubDashboard("unit_details");
                     }}
                   />
@@ -778,8 +870,41 @@ export function LandlordHome() {
       ) : (
         <View style={styles.tabContentWrapper}>
           <LandlordActionView
+            leases={leases}
             onOpenLeaseDetails={handleOpenLeaseDetails}
             onOpenTenancyDetails={handleOpenTenancyDetails}
+            onApproveLease={(lease) => {
+              dispatch(
+                updateLeaseStatusRecord({
+                  leaseId: lease.id,
+                  status: "Active",
+                }),
+              );
+            }}
+            onRejectLease={(lease) => {
+              dispatch(
+                updateLeaseStatusRecord({
+                  leaseId: lease.id,
+                  status: "Rejected",
+                }),
+              );
+            }}
+            onApproveTenancy={(tenancy) => {
+              dispatch(
+                updateLeaseStatusRecord({
+                  leaseId: tenancy.id,
+                  status: "Active",
+                }),
+              );
+            }}
+            onRejectTenancy={(tenancy) => {
+              dispatch(
+                updateLeaseStatusRecord({
+                  leaseId: tenancy.id,
+                  status: "Terminated",
+                }),
+              );
+            }}
           />
         </View>
       )}
@@ -789,7 +914,7 @@ export function LandlordHome() {
         visible={isModalVisible}
         onClose={() => setIsModalVisible(false)}
         buildings={buildings}
-        selectedBuildingId={selectedBuilding.id}
+        selectedBuildingId={selectedBuilding?.id}
         onSelectBuilding={handleSelectBuilding}
       />
 
@@ -830,9 +955,12 @@ export function LandlordHome() {
         buildings={buildings.map((b) => ({
           id: b.id,
           name: b.name,
-          units: MOCK_UNITS.map((u) => ({ id: u.id, name: u.name })), // Maps your units pool
+          units: (unitsByBuildingId[b.id] ?? []).map((u) => ({
+            id: u.id,
+            name: u.name,
+          })), // Maps your units pool
         }))}
-        initialBuildingId={leaseModalBuildingId}
+        initialBuildingId={leaseModalBuildingId || selectedBuilding?.id || ""}
         onCancel={() => setIsLeaseModalVisible(false)}
         onProceed={(buildingId, unitId) => {
           setLeaseModalBuildingId(buildingId);

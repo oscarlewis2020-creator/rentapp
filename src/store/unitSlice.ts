@@ -1,5 +1,8 @@
 import type { UnitItem } from "@/components/ui/landlord/units/UnitCard";
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { supabase } from "../db/supabase";
+import { uploadMultipleMediaUris } from "../utils/media/uploadMedia";
+import { logOutUser } from "./authSlice";
 
 interface UnitState {
   byBuildingId: Record<string, UnitItem[]>;
@@ -15,10 +18,147 @@ const initialState: UnitState = {
   error: null,
 };
 
-export const loadUnitsForBuilding = createAsyncThunk(
-  "unit/loadUnitsForBuilding",
-  async ({ buildingId, units }: { buildingId: string; units: UnitItem[] }) => {
-    return { buildingId, units };
+function mapRowToUnitItem(row: any): UnitItem {
+  const numericRent = Number(row.rent_amount ?? 0);
+  return {
+    id: row.id,
+    name: row.name,
+    rent: `KES ${numericRent.toLocaleString()}`,
+    type: row.unit_type ?? "Bedsitter",
+    bedrooms: Number(row.bedrooms ?? 0),
+    bathrooms: Number(row.bathrooms ?? 1),
+    availableDate: row.available_date ?? undefined,
+    amenities: row.amenities ?? [],
+    images: row.image_urls ?? [],
+    isHidden: Boolean(row.is_hidden),
+    status: row.status === "occupied" ? "occupied" : "vacant",
+  };
+}
+
+export const fetchUnitsByBuilding = createAsyncThunk(
+  "unit/fetchUnitsByBuilding",
+  async (buildingId: string) => {
+    const { data, error } = await supabase
+      .from("units")
+      .select("*")
+      .eq("building_id", buildingId)
+      .order("created_at", { ascending: true });
+
+    if (error) throw new Error(error.message);
+    return {
+      buildingId,
+      units: (data ?? []).map(mapRowToUnitItem),
+    };
+  },
+);
+
+export const createUnitRecord = createAsyncThunk(
+  "unit/createUnitRecord",
+  async ({
+    buildingId,
+    landlordId,
+    unitData,
+  }: {
+    buildingId: string;
+    landlordId: string;
+    unitData: any;
+  }) => {
+    const uploadedImages = await uploadMultipleMediaUris(
+      unitData.images ?? [],
+      "unit-images",
+      `${landlordId}/${buildingId}`,
+    );
+
+    const { data, error } = await supabase
+      .from("units")
+      .insert({
+        building_id: buildingId,
+        landlord_id: landlordId,
+        name: unitData.unitLabel || "Room 1",
+        unit_type: unitData.unitType || "Bedsitter",
+        rent_amount: Number(unitData.rentAmount) || 0,
+        bedrooms: Number(unitData.bedrooms) || 0,
+        bathrooms: Number(unitData.bathrooms) || 1,
+        available_date: unitData.availableDate ?? null,
+        amenities: unitData.amenities ?? [],
+        image_urls: uploadedImages,
+        is_hidden: false,
+        status: "vacant",
+      })
+      .select()
+      .single();
+
+    if (error) throw new Error(error.message);
+    return { buildingId, unit: mapRowToUnitItem(data) };
+  },
+);
+
+export const updateUnitRecord = createAsyncThunk(
+  "unit/updateUnitRecord",
+  async ({
+    buildingId,
+    unitId,
+    patch,
+  }: {
+    buildingId: string;
+    unitId: string;
+    patch: Record<string, any>;
+  }) => {
+    const { data, error } = await supabase
+      .from("units")
+      .update({
+        ...patch,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", unitId)
+      .select()
+      .single();
+
+    if (error) throw new Error(error.message);
+    return { buildingId, unit: mapRowToUnitItem(data) };
+  },
+);
+
+export const updateUnitImagesRecord = createAsyncThunk(
+  "unit/updateUnitImagesRecord",
+  async ({
+    landlordId,
+    buildingId,
+    unitId,
+    images,
+  }: {
+    landlordId: string;
+    buildingId: string;
+    unitId: string;
+    images: string[];
+  }) => {
+    const uploadedUrls = await uploadMultipleMediaUris(
+      images,
+      "unit-images",
+      `${landlordId}/${buildingId}/${unitId}`,
+    );
+
+    const { data, error } = await supabase
+      .from("units")
+      .update({
+        image_urls: uploadedUrls,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", unitId)
+      .select()
+      .single();
+
+    if (error) throw new Error(error.message);
+    return { buildingId, unit: mapRowToUnitItem(data) };
+  },
+);
+
+export const deleteUnitRecord = createAsyncThunk(
+  "unit/deleteUnitRecord",
+  async ({ buildingId, unitId }: { buildingId: string; unitId: string }) => {
+    const { error } = await supabase.from("units").delete().eq("id", unitId);
+    if (error) throw new Error(error.message);
+    return { buildingId, unitId };
   },
 );
 
@@ -29,75 +169,15 @@ const unitSlice = createSlice({
     selectUnit: (state, action: PayloadAction<string | null>) => {
       state.selectedUnitId = action.payload;
     },
-    upsertUnit: (
-      state,
-      action: PayloadAction<{ buildingId: string; unit: UnitItem }>,
-    ) => {
-      const { buildingId, unit } = action.payload;
-      const list = state.byBuildingId[buildingId] ?? [];
-      const exists = list.some((u) => u.id === unit.id);
-      state.byBuildingId[buildingId] = exists
-        ? list.map((u) => (u.id === unit.id ? unit : u))
-        : [...list, unit];
-    },
-    deleteUnitById: (
-      state,
-      action: PayloadAction<{ buildingId: string; unitId: string }>,
-    ) => {
-      const { buildingId, unitId } = action.payload;
-      const list = state.byBuildingId[buildingId] ?? [];
-      state.byBuildingId[buildingId] = list.filter((u) => u.id !== unitId);
-      if (state.selectedUnitId === unitId) {
-        state.selectedUnitId = null;
-      }
-    },
-    toggleUnitHiddenFlag: (
-      state,
-      action: PayloadAction<{ buildingId: string; unitId: string }>,
-    ) => {
-      const { buildingId, unitId } = action.payload;
-      const list = state.byBuildingId[buildingId] ?? [];
-      state.byBuildingId[buildingId] = list.map((u) =>
-        u.id === unitId ? { ...u, isHidden: !u.isHidden } : u,
-      );
-    },
-    setUnitRentValue: (
-      state,
-      action: PayloadAction<{
-        buildingId: string;
-        unitId: string;
-        formattedRent: string;
-      }>,
-    ) => {
-      const { buildingId, unitId, formattedRent } = action.payload;
-      const list = state.byBuildingId[buildingId] ?? [];
-      state.byBuildingId[buildingId] = list.map((u) =>
-        u.id === unitId ? { ...u, rent: formattedRent } : u,
-      );
-    },
-    setUnitImagesList: (
-      state,
-      action: PayloadAction<{
-        buildingId: string;
-        unitId: string;
-        images: string[];
-      }>,
-    ) => {
-      const { buildingId, unitId, images } = action.payload;
-      const list = state.byBuildingId[buildingId] ?? [];
-      state.byBuildingId[buildingId] = list.map((u) =>
-        u.id === unitId ? { ...u, images } : u,
-      );
-    },
-    clearUnitState: () => initialState,
   },
+
   extraReducers: (builder) => {
     builder
-      .addCase(loadUnitsForBuilding.pending, (state) => {
+      .addCase(fetchUnitsByBuilding.pending, (state) => {
         state.isLoading = true;
         state.error = null;
       })
-      .addCase(loadUnitsForBuilding.fulfilled, (state, action) => {
+      .addCase(fetchUnitsByBuilding.fulfilled, (state, action) => {
         state.isLoading = false;
         const { buildingId, units } = action.payload;
         state.byBuildingId[buildingId] = units;
@@ -105,20 +185,40 @@ const unitSlice = createSlice({
           state.selectedUnitId = units[0].id;
         }
       })
-      .addCase(loadUnitsForBuilding.rejected, (state, action) => {
+      .addCase(fetchUnitsByBuilding.rejected, (state, action) => {
         state.isLoading = false;
         state.error = action.error.message ?? "Failed to load units";
-      });
+      })
+      .addCase(createUnitRecord.fulfilled, (state, action) => {
+        const { buildingId, unit } = action.payload;
+        const list = state.byBuildingId[buildingId] ?? [];
+        state.byBuildingId[buildingId] = [...list, unit];
+      })
+      .addCase(updateUnitRecord.fulfilled, (state, action) => {
+        const { buildingId, unit } = action.payload;
+        const list = state.byBuildingId[buildingId] ?? [];
+        state.byBuildingId[buildingId] = list.map((u) =>
+          u.id === unit.id ? unit : u,
+        );
+      })
+      .addCase(updateUnitImagesRecord.fulfilled, (state, action) => {
+        const { buildingId, unit } = action.payload;
+        const list = state.byBuildingId[buildingId] ?? [];
+        state.byBuildingId[buildingId] = list.map((u) =>
+          u.id === unit.id ? unit : u,
+        );
+      })
+      .addCase(deleteUnitRecord.fulfilled, (state, action) => {
+        const { buildingId, unitId } = action.payload;
+        const list = state.byBuildingId[buildingId] ?? [];
+        state.byBuildingId[buildingId] = list.filter((u) => u.id !== unitId);
+        if (state.selectedUnitId === unitId) {
+          state.selectedUnitId = null;
+        }
+      })
+      .addCase(logOutUser.fulfilled, () => initialState);
   },
 });
 
-export const {
-  selectUnit,
-  upsertUnit,
-  deleteUnitById,
-  toggleUnitHiddenFlag,
-  setUnitRentValue,
-  setUnitImagesList,
-  clearUnitState,
-} = unitSlice.actions;
+export const { selectUnit } = unitSlice.actions;
 export default unitSlice.reducer;

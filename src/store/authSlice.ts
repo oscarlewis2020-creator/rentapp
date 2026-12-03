@@ -2,12 +2,18 @@
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { universalStorage } from "./storage";
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  role?: string;
+}
+
 interface AuthState {
   isAuthenticated: boolean;
   hasOnboarded: boolean;
   isInitializing: boolean;
   token: string | null;
-  user: any | null;
+  user: AuthUser | null;
 
   // 💡 New initialization gating flags
   isAppRegistered: boolean;
@@ -35,12 +41,23 @@ export const bootstrapAuthSession = createAsyncThunk(
   "auth/bootstrapAuthSession",
   async () => {
     const token = await universalStorage.getItem("auth_token");
+    const userJson = await universalStorage.getItem("auth_user");
     const onboardedString = await universalStorage.getItem("has_onboarded");
     const initCompleteString =
       await universalStorage.getItem("is_init_complete");
 
+    let parsedUser: AuthUser | null = null;
+    if (userJson) {
+      try {
+        parsedUser = JSON.parse(userJson);
+      } catch {
+        parsedUser = null;
+      }
+    }
+
     return {
       token,
+      user: parsedUser,
       hasOnboarded: onboardedString === "true",
       isInitWorkflowComplete: initCompleteString === "true",
     };
@@ -68,8 +85,9 @@ export const completeInitWorkflow = createAsyncThunk(
 // 4. Persistent Login Thunk
 export const logInUser = createAsyncThunk(
   "auth/logInUser",
-  async (payload: { token: string; user: any }) => {
+  async (payload: { token: string; user: AuthUser }) => {
     await universalStorage.setItem("auth_token", payload.token);
+    await universalStorage.setItem("auth_user", JSON.stringify(payload.user));
     return payload;
   },
 );
@@ -77,6 +95,7 @@ export const logInUser = createAsyncThunk(
 // 5. Persistent Logout Thunk
 export const logOutUser = createAsyncThunk("auth/logOutUser", async () => {
   await universalStorage.removeItem("auth_token");
+  await universalStorage.removeItem("auth_user");
   // 💡 Optional: clear the init step on logout so returning users re-verify tokens
   await universalStorage.removeItem("is_init_complete");
   return true;
@@ -103,6 +122,7 @@ const authSlice = createSlice({
       })
       .addCase(bootstrapAuthSession.fulfilled, (state, action) => {
         state.token = action.payload.token;
+        state.user = action.payload.user;
         state.hasOnboarded = action.payload.hasOnboarded;
         state.isInitWorkflowComplete = action.payload.isInitWorkflowComplete;
         state.isAuthenticated = !!action.payload.token;
