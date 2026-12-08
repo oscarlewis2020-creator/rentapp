@@ -3,7 +3,8 @@ import type { BuildingItem } from "@/components/ui/landlord/units/BuildingPicker
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 
 import { supabase } from "@/db/supabase";
-import { uploadMultipleMediaUris } from "../utils/media/uploadMedia";
+import { uploadMultipleMedia } from "../utils/media/uploadMedia";
+import { uploadMediaAndGetReference } from "../utils/media/uploadMedia";
 import { logOutUser } from "./authSlice";
 
 export type BuildingRecord = BuildingItem & BuildingFormValues;
@@ -42,6 +43,22 @@ function mapRowToBuildingRecord(row: any): BuildingRecord {
   };
 }
 
+async function uploadBuildingImages(
+  uris: string[],
+  folderPath: string,
+): Promise<string[]> {
+  if (!uris || uris.length === 0) return [];
+  return Promise.all(
+    uris.map((uri) =>
+      uploadMediaAndGetReference({
+        bucket: "building-images",
+        uri,
+        folderPath,
+      }),
+    ),
+  );
+}
+
 export const fetchBuildings = createAsyncThunk(
   "building/fetchBuildings",
   async (landlordId: string) => {
@@ -65,9 +82,8 @@ export const createBuildingRecord = createAsyncThunk(
     landlordId: string;
     values: BuildingFormValues;
   }) => {
-    const uploadedImageUrls = await uploadMultipleMediaUris(
-      values.imageUris,
-      "building-images",
+    const uploadedImageUrls = uploadBuildingImages(
+      values.imageUris ?? [],
       landlordId,
     );
 
@@ -106,9 +122,8 @@ export const updateBuildingRecord = createAsyncThunk(
     buildingId: string;
     values: BuildingFormValues;
   }) => {
-    const uploadedImageUrls = await uploadMultipleMediaUris(
-      values.imageUris,
-      "building-images",
+    const uploadedImageUrls = await uploadBuildingImages(
+      values.imageUris ?? [],
       `${landlordId}/${buildingId}`,
     );
 

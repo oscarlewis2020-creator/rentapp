@@ -1,7 +1,8 @@
 import type { UnitItem } from "@/components/ui/landlord/units/UnitCard";
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { supabase } from "../db/supabase";
-import { uploadMultipleMediaUris } from "../utils/media/uploadMedia";
+import { uploadMultipleMedia } from "../utils/media/uploadMedia";
+import { uploadMediaAndGetReference } from "../utils/media/uploadMedia";
 import { logOutUser } from "./authSlice";
 
 interface UnitState {
@@ -35,6 +36,22 @@ function mapRowToUnitItem(row: any): UnitItem {
   };
 }
 
+async function uploadUnitImages(
+  uris: string[],
+  folderPath: string,
+): Promise<string[]> {
+  if (!uris || uris.length === 0) return [];
+  return Promise.all(
+    uris.map((uri) =>
+      uploadMediaAndGetReference({
+        bucket: "unit-images",
+        uri,
+        folderPath,
+      }),
+    ),
+  );
+}
+
 export const fetchUnitsByBuilding = createAsyncThunk(
   "unit/fetchUnitsByBuilding",
   async (buildingId: string) => {
@@ -63,9 +80,8 @@ export const createUnitRecord = createAsyncThunk(
     landlordId: string;
     unitData: any;
   }) => {
-    const uploadedImages = await uploadMultipleMediaUris(
+    const uploadedImages = await uploadUnitImages(
       unitData.images ?? [],
-      "unit-images",
       `${landlordId}/${buildingId}`,
     );
 
@@ -132,9 +148,8 @@ export const updateUnitImagesRecord = createAsyncThunk(
     unitId: string;
     images: string[];
   }) => {
-    const uploadedUrls = await uploadMultipleMediaUris(
+    const uploadedUrls = await uploadUnitImages(
       images,
-      "unit-images",
       `${landlordId}/${buildingId}/${unitId}`,
     );
 

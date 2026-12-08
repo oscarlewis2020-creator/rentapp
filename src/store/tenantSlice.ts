@@ -2,12 +2,20 @@
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import type { LeaseRequestApplicantData } from "../components/roles/landlord/LandlordLeaseApplicationDetailsScreen";
 import { supabase } from "../db/supabase";
-import { uploadSingleMediaUri } from "../utils/media/uploadMedia";
+import { getSignedMediaUrl } from "../utils/media/getSignedMediaUrl";
+import { uploadMedia } from "../utils/media/uploadMedia";
 import { logOutUser } from "./authSlice";
 
+export interface LeaseApplicationWithMedia extends LeaseRequestApplicantData {
+  /** Raw storage object path inside the private `tenant-ids` bucket */
+  photoIdPath?: string | null;
+  /** Time-limited signed URL resolved via `getSignedMediaUrl` */
+  photoIdUrl?: string | null;
+}
+
 interface TenantState {
-  leases: LeaseRequestApplicantData[];
-  selectedApplication: LeaseRequestApplicantData | null;
+  leases: LeaseApplicationWithMedia[];
+  selectedApplication: LeaseApplicationWithMedia | null;
   isLoading: boolean;
   error: string | null;
 }
@@ -19,8 +27,12 @@ const initialState: TenantState = {
   error: null,
 };
 
-function mapRowToLeaseApplication(row: any): LeaseRequestApplicantData {
+function mapRowToLeaseApplication(
+  row: any,
+  signedPhotoUrl: string | null = null,
+): LeaseApplicationWithMedia {
   const numericRent = Number(row.monthly_rent ?? 0);
+  const rawPath: string | null = row.photo_id_url ?? null;
   return {
     id: row.id,
     entityType: row.entity_type === "tenancy" ? "tenancy" : "lease",
@@ -37,7 +49,25 @@ function mapRowToLeaseApplication(row: any): LeaseRequestApplicantData {
     leaseStartDate: row.lease_start_date ?? "",
     leaseEndDate: row.lease_end_date ?? "",
     dueDate: row.due_date ?? "",
+    photoIdPath: rawPath,
+    photoIdUrl: signedPhotoUrl,
   };
+}
+
+async function resolveRowWithSignedPhotoId(
+  row: any,
+): Promise<LeaseApplicationWithMedia> {
+  const rawPath: string | null = row.photo_id_url ?? null;
+  if (!rawPath) {
+    return mapRowToLeaseApplication(row, null);
+  }
+
+  // If an old full HTTP URL was already stored, keep it; otherwise sign the storage path
+  const signedUrl = /^https?:\/\//i.test(rawPath)
+    ? rawPath
+    : await getSignedMediaUrl("tenant-ids", rawPath, 3600);
+
+  return mapRowToLeaseApplication(row, signedUrl);
 }
 
 export const fetchLeasesByBuilding = createAsyncThunk(
@@ -50,7 +80,8 @@ export const fetchLeasesByBuilding = createAsyncThunk(
       .order("created_at", { ascending: false });
 
     if (error) throw new Error(error.message);
-    return (data ?? []).map(mapRowToLeaseApplication);
+    const rows = data ?? [];
+    return await Promise.all(rows.map(resolveRowWithSignedPhotoId));
   },
 );
 
@@ -67,16 +98,8 @@ export const createLeaseRecord = createAsyncThunk(
     unitId?: string;
     leaseData: any;
   }) => {
-    let uploadedPhotoIdUrl: string | null = null;
-    if (leaseData.photoIdUri) {
-      uploadedPhotoIdUrl = await uploadSingleMediaUri(
-        leaseData.photoIdUri,
-        "tenant-ids",
-        `${landlordId}/${buildingId}`,
-      );
-    }
-
-    const { data, error } = await supabase
+    // 1. Insert lease first to obtain generated lease.id
+    const { data: created, error: insertError } = await supabase
       .from("leases")
       .insert({
         landlord_id: landlordId,
@@ -88,7 +111,7 @@ export const createLeaseRecord = createAsyncThunk(
         email: leaseData.email ?? "",
         phone: leaseData.phone ?? "",
         secondary_phone: leaseData.secondaryPhone ?? "",
-        photo_id_url: uploadedPhotoIdUrl,
+        photo_id_url: null,
         monthly_rent: Number(leaseData.monthlyRent) || 0,
         lease_status: "Pending",
         lease_start_date: leaseData.leaseStartDate ?? null,
@@ -98,8 +121,71 @@ export const createLeaseRecord = createAsyncThunk(
       .select("*, buildings(name), units(name)")
       .single();
 
+    if (insertError) throw new Error(insertError.message);
+
+    // 2. Upload ID under tenant-ids/{landlordId}/{buildingId}/{leaseId}/{filename}
+    if (leaseData.photoIdUri) {
+      try {
+        const uploadResult = await uploadMedia({
+          bucket: "tenant-ids",
+          uri: leaseData.photoIdUri,
+          folderPath: `${landlordId}/${buildingId}/${created.id}`,
+        });
+
+        const { data: updated, error: updateError } = await supabase
+          .from("leases")
+          .update({
+            photo_id_url: uploadResult.path,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", created.id)
+          .select("*, buildings(name), units(name)")
+          .single();
+
+        if (updateError) throw new Error(updateError.message);
+        return await resolveRowWithSignedPhotoId(updated);
+      } catch (uploadErr) {
+        // Roll back orphan lease row if private ID upload fails
+        await supabase.from("leases").delete().eq("id", created.id);
+        throw uploadErr;
+      }
+    }
+
+    return await resolveRowWithSignedPhotoId(created);
+  },
+);
+
+export const updateLeasePhotoIdRecord = createAsyncThunk(
+  "tenant/updateLeasePhotoIdRecord",
+  async ({
+    landlordId,
+    buildingId,
+    leaseId,
+    photoIdUri,
+  }: {
+    landlordId: string;
+    buildingId: string;
+    leaseId: string;
+    photoIdUri: string;
+  }) => {
+    const uploadResult = await uploadMedia({
+      bucket: "tenant-ids",
+      uri: photoIdUri,
+      folderPath: `${landlordId}/${buildingId}/${leaseId}`,
+    });
+
+    const { data, error } = await supabase
+      .from("leases")
+      .update({
+        photo_id_url: uploadResult.path,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", leaseId)
+      .select("*, buildings(name), units(name)")
+      .single();
+
     if (error) throw new Error(error.message);
-    return mapRowToLeaseApplication(data);
+    return await resolveRowWithSignedPhotoId(data);
   },
 );
 
@@ -123,7 +209,7 @@ export const updateLeaseStatusRecord = createAsyncThunk(
       .single();
 
     if (error) throw new Error(error.message);
-    return mapRowToLeaseApplication(data);
+    return await resolveRowWithSignedPhotoId(data);
   },
 );
 
@@ -133,7 +219,7 @@ const tenantSlice = createSlice({
   reducers: {
     setSelectedApplication: (
       state,
-      action: PayloadAction<LeaseRequestApplicantData | null>,
+      action: PayloadAction<LeaseApplicationWithMedia | null>,
     ) => {
       state.selectedApplication = action.payload;
     },
@@ -154,6 +240,14 @@ const tenantSlice = createSlice({
       })
       .addCase(createLeaseRecord.fulfilled, (state, action) => {
         state.leases.unshift(action.payload);
+      })
+      .addCase(updateLeasePhotoIdRecord.fulfilled, (state, action) => {
+        state.leases = state.leases.map((l) =>
+          l.id === action.payload.id ? action.payload : l,
+        );
+        if (state.selectedApplication?.id === action.payload.id) {
+          state.selectedApplication = action.payload;
+        }
       })
       .addCase(updateLeaseStatusRecord.fulfilled, (state, action) => {
         state.leases = state.leases.map((l) =>

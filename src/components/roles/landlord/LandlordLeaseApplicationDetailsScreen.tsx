@@ -33,7 +33,7 @@ export interface LeaseRequestApplicantData {
   leaseEndDate: string;
   dueDate: string;
   photoIdLabel?: string;
-  photoIdUrl?: string;
+  photoIdUrl?: string | null;
 }
 
 interface LeaseApplicationDetailsScreenProps {
